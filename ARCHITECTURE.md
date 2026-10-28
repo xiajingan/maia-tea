@@ -2,105 +2,76 @@
 
 **当前 Profile**：`simple-layered`
 
-> Tea 是可控自动回复业务应用；Mud 保存公共会话数据，Stem 执行外部发送。
-
-上游：[Maia 架构](../ARCHITECTURE.md)、[技术栈与版本](../docs/architecture/technology-stack.md)、[产品需求](../docs/product/tea/index.md)。
+产品阶段和业务入口见 [Tea 概览](../docs/product/tea/overview.md)，规则见[会话托管](../docs/product/constraints/session-hosting.md)；跨工程的一次审核、可靠提交与失效见[Tea 提交契约](../docs/architecture/business-submission.md#3-tea-审核提交与失效)，消息接手及模型恢复见[异步契约](../docs/architecture/async-jobs.md#33-tea-消息接手与模型恢复)。
 
 ## 1. 定位与边界
 
-Tea 负责会话检索用例、候选消息过滤、ReplyPolicy 评估、上下文最小化、回复生成适配、人工审核及回执关联。它不摄取/拥有原始 Conversation/Message，不向终端直发命令，不把账号凭据或未授权消息发送给模型。
+Tea 单写账号问答及版本、托管设置、候选、草稿、审核、依据与只读结果关联。Mud 提供授权单聊消息，Stem/Celt 执行发送；生成器不能自行产生外部副作用。当前知识是账号手工文字问答，不复用群发 Content/素材为知识，不引入通用 KB、策略优先级或自由 Workflow。
 
-### Seed 依赖契约
+业务切片依总仓推进：先审后发在 Sage 闭环，关键词/检索、精确匹配直接回复和人工接手按各自主故事引入；Iris 后续消费同一稿。质量比较继续暂缓，内部测试不扩大产品能力。
 
-Tea 按真实需求消费 Seed 已交付的 TS/npm 技术包，锁定版本与制品摘要，不预建通用 MQ 包。ReplyPolicy/Candidate/Draft/Approval/Submission、业务幂等、Drizzle Schema/查询与队列 processor 留在 Tea。
+## 2. 模型与持久化
 
-## 2. 模型与流程
-
-Tea 是 ReplyPolicy、ReplyCandidate、ReplyDraft、Approval 和 ReplyOutcome 的唯一写入者；Mud 只拥有 Conversation/Message。ReplyOutcome 仅保存 Stem Task/Execution/Proof 引用、来源事件版本和消费水位，不复制或裁决执行最终状态。
-
-托管是 Account 的附属对象（[Maia §2.1.2](../docs/product/constraints/permission-model.md#21-权限模型)）：ReplyPolicy、Candidate、Draft、Approval、Submission、Outcome 只保存 `account_id`，不保存 Creator/Owner/使用范围。Tea 是这些聚合的 PEP：按 `account_id` 经服务身份向 Mud 取得请求主体对 Account 的 Own/Use 判定（Mud 以 Account AccessMetadata + AccessContext（直接成员关系及上级链 + 有效 `manager` 集合 + version）+ Seed `access-scope-kernel.v1` 裁决），列表查询使用 Mud 返回的可 Own / 可 Use 账号集合过滤。Tea 不读取或冗余保存成员关系与 Workspace 树路径；Message/Content 与 Stem 引用仍分别调用其所有者；Sage/Iris/模型不得传授权事实。依赖不可用或版本未知时 fail-closed，P0 不缓存授权决定。
-
-| 动作 | 所需权限 |
+| 聚合/记录 | Tea 本地职责 |
 |---|---|
-| 创建、发布、停用、降级托管策略（含人工回复后暂停托管） | 对 Account 有 Own |
-| 查看会话与消息、编辑/接受/拒绝回复建议 | 对任一参与 Account 有 Use |
-| 责任视图：全部托管结果、策略版本、内容快照，叫停待执行回复 | 对 Account 有 Own；只读，不授予对引用内容的权限 |
-| 托管运行（生成、提交 Stem） | 以 Account 的 Owner 身份：引用内容、Resource、Action/Workflow 须以 Owner 身份可使用且能力兼容；每次提交前重验，失败进入 `needs_attention` |
+| QA / QAVersion | 所属账号文字问答、固定知识版本及适用许可关联 |
+| ReplyPolicy | 账号托管和已有排除配置，变更版本及生效关联 |
+| ReplyCandidate | 触发消息引用、处理版本、业务去重及接手状态 |
+| ReplyDraft | 当前有效稿、全文/版本、知识依据、起点及失效原因 |
+| ReplyApproval | 一次审核决定、最终稿版本/文本与实际审核人 |
+| Submission | 发送决定、稳定幂等键、原消息/稿/Task 关联与响应状态 |
+| ReplyOutcome | Stem Task/Execution/Proof 引用、来源版本、水位和新鲜度 |
 
-ReplyPolicy 是 Account 的托管配置，遵循 `draft→validated→published→deprecated→archived`，发布版本不可原地修改，固定 Account、意图、Content/生成器、已发布 Action/Workflow、审批模式（自动执行/先审后发/仅建议）与人工回复后暂停托管策略。发布时以 Account Owner 身份校验全部引用。
+这些业务聚合随 Account 授权，不另保存独立 Owner/使用范围；必要来源/审核审计不转化为权限。Tea 经服务身份查询 Mud 的当前账号权限与授权消息，不冗余成员树；[Own/Use 及依据可见性](../docs/product/constraints/permission-model.md)只在总仓维护。ReplyOutcome 不复制或裁决执行终态。
 
-- Candidate：`discovered→filtered/eligible→drafted→closed`，CAS 版本阻止并发重复评估。
-- Draft：`drafting→pending_approval→approved/rejected/expired/superseded→submitted`；编辑产生新 version 并 supersede 旧稿。
-- ReplyApproval：`pending→approved/rejected/expired→consumed`，绑定 draft/策略/参数摘要、确认人和过期时间，单次消费。
-- Submission：`prepared→calling→succeeded/failed/outcome_unknown`，终态命令按 idempotency key 返回原结果。
+本地 CAS/claim 保护并发编辑、审核和生成结果提交，claim 只是内部互斥，不增加用户“领取审核”功能；状态枚举实现[产品状态机](../docs/product/constraints/state-machines.md)，不另创建策略发布/审批平台的生命周期。稿有效期和业务并发额度沿原业务起点，恢复或锁释放不重置。
 
-流程为：从 Mud 查询/消费消息 → 以 Account Owner 身份逐个校验关联实体 → 规则过滤 → 构造脱敏上下文 → 生成/模板草稿 → 策略分支/ReplyApproval → 提交 Stem Task Command → 关联只读回执。Task Command 固定 Action/Workflow 版本、输入/目标，Task Owner 取 Account 的 Owner；Stem 重验并生成权威快照与 Todo，Tea 不定义隐式发送操作或流程节点。ReplyApproval 只批准回复内容；若 Action 风险策略需要外部副作用确认，Tea 通过 Stem Confirmation API 创建并获得绑定同一目标/版本/参数的 `confirmation_id`，由 Stem 在入队事务单次消费，不能用 ReplyApproval 替代。
+## 3. 生成、审核与提交
 
-自动回复业务唯一键为 `(tenant_id, message_id, reply_purpose)`，独立于 policy version；策略版本变化/事件重放只能产生新的评估记录，若该 reply key 已 submitted/succeeded 则不得再次外发，人工明确创建的新回复使用新的 purpose/command ID。每次提交先持久化稳定 submission/idempotency key，超时后向 Stem 对账，不盲重试。策略版本、上下文摘要和 Resolver 来源随结果保存。
+`可靠接手消息 → 按已定排除规则筛选 → 授权取问答与最小上下文 → 生成/需人工 → 固定当前稿 → 一次审核 → 持久 Submission → Stem 单目标任务 → 只读回执`。直接回复只在后续获准的具体问答版本条件下旁路人工审核，不旁路依赖校验、额度或发送幂等。
 
-## 3. 契约与可靠性
+审核接受与稿版本/最终文本绑定，本地事务保存决定及稳定提交关联；Tea 以当前 Account Owner、服务 Creator 提交，实际审核人另记。审核不是 Stem 第二次 Confirmation 的前置审批，不新增额外确认或另一位审批人；跨域可靠衔接按总仓提交契约设计。
 
-Mud API/事件是会话事实来源；生成器经窄 Provider 接口注入；Stem API 是发送唯一入口；Iris/Sage 只调用 Tea 应用 API。消息延迟、重复、乱序均不得产生重复回复。模型失败可降级为人工草稿，但不得静默改用未审批内容。
+业务去重绑定原客户消息，不能靠 policy version、新 `reply_purpose` 或换 command ID 再发一次。提交响应未知保留原键查 Stem 是否接受，执行未知消费 Stem 事实并走有权人工核实；旧操作尚未核清时不能换稿创建第二个发送。
 
 ### 3.1 业务模块
 
-| 模块 | 核心对象 | 责任 |
-|---|---|---|
-| Inbox | MessageCursor、Candidate | 消息消费、业务去重、候选生命周期、人工回复后暂停托管判定 |
-| Policy Studio | ReplyPolicy、IntentRule、Scope、ApprovalMode | 规则预览、冲突优先级、版本发布 |
-| Context | ContextBundle、Citation、Redaction | 授权取数、窗口裁剪、知识引用、脱敏 |
-| Generation | GeneratorPort、PromptVersion、DraftVersion | 模板/模型生成、结构化校验、成本预算 |
-| Review | ReplyApproval、ReviewQueue | 编辑/接受/拒绝/超时和责任归因 |
-| Delivery | Submission、StemConfirmationRef | 发送幂等、对账、执行引用 |
-| Outcome | ReplyOutcome projection | 原消息→策略→草稿→审核→Task/Proof 追溯 |
+| 模块 | 本地职责 |
+|---|---|
+| Inbox / Candidate | MessageCursor、持久接手、来源去重和处理状态 |
+| Knowledge / Policy | 问答版本、托管配置与当前业务排除规则 |
+| Context | ContextBundle、Citation、Redaction；授权取数、裁剪和依据 |
+| Generation | GeneratorPort、PromptVersion、DraftVersion；窄模型适配与结构化校验 |
+| Review | 稿版本校验、编辑/发送/不发、并发及实际审核人 |
+| Delivery | Submission、Stem 引用、稳定键和响应对账 |
+| Outcome | 原消息→知识/稿→审核→Task/Proof 关联与有权投影 |
 
-### 3.2 核心业务流程
+### 3.2 版本与失效
 
-```text
-message event → candidate dedupe → policy match/conflict resolution
-→ authorization + context bundle → template/model draft
-→ content/safety validation → auto | review | suggestion branch
-→ Stem confirmation when required → Task Command → outcome projection
-```
+ContextBundle 记录实际问答、来源和必要版本关联，秘密及不获准正文不进模型或日志；模型输出须 Schema 校验，提示注入内容始终是数据。生成提交前重新核对触发消息、知识许可和有效稿；晚到结果不能覆盖当前稿。
 
-规则冲突按显式 priority、specificity、published_at 决定并记录原因；没有唯一命中时转人工，不随机选择。ContextBundle 记录每条信息的 owner/source/version/permission decision，生成后源权限撤销或 Account Owner 变更导致引用不可用时禁止提交旧草稿，进入 `needs_attention`。
+知识变化、客户追加、人工回复、关闭、排除规则变更等各按[会话托管](../docs/product/constraints/session-hosting.md)的具体规则失效或取消，不用统一“策略变更”信号全部追溯。无 Task 的稿不能被强造为 Task `needs_attention`；已有发送意图/Task 的替代稿须先核清并安全收敛旧操作。
 
-### 3.3 对外契约与非功能
+### 3.3 接口与非功能
 
-- Policy API：draft/validate/sample-preview/publish/deprecate，不原地改 published。
-- Review API：claim/edit/approve/reject，使用 draft version CAS，防两人同时审批。
-- Query API：candidate/draft/outcome/cursor freshness；消息正文仍按 Mud 权限实时读取。
-- 生成 Provider 强制超时、token/cost budget、供应商数据政策和内容安全；提示注入内容不能成为系统指令。
-- 消息洪峰按 `tenant_id`（根 Workspace）/account 分区和配额；慢模型不阻塞消费水位，Candidate 持久队列可恢复。
+按问答/托管配置、稿编辑/一次审核、授权查询划分应用 API，写操作带适用的版本与幂等关联。接口不暴露通用 policy studio、claim 分配、样本评估或任意起草产品。
+
+GeneratorPort 强制超时、token/cost 预算及供应商数据政策，失败明确转人工，不静默选用未经许可内容。I/O 并发和供应商配额隔离，慢模型不阻塞接手水位；精确预算及实际固定模型随采用切片验证。
 
 ### 3.4 BullMQ 异步节点
 
-按 [Maia 异步方案](../docs/architecture/async-jobs.md) 分离快速接收与耗时生成：
+| 工作 | 本地队列组织 | 完成与恢复依据 |
+|---|---|---|
+| 消息接手 | `tea-inbox` Worker 保存 Candidate/水位及必要 Outbox | 不等待生成，重复来源不重复接手 |
+| 生成 | `tea-generation` 有界模型调用，固定输入版本与 deadline | 受控有限重试、超时转人工；晚到结果重验有效性 |
+| 到期检查 | delay/Job Scheduler 唤醒已有业务期限检查 | 重验当前稿/权限/取消，不重置期限或从 Job 直接发送 |
+| 发送提交 | `tea-submission` 使用持久 Submission key | 超时原键对账，不创建第二次回复 |
+| 结果投影 | `tea-outcome` 按 Stem 来源版本更新 | 断档有权补查，未知先可见、核实后更新 |
 
-```mermaid
-flowchart LR
-  M[Mud 消息变更 Job] --> IQ[tea-inbox Queue / Worker]
-  IQ --> C[事务写 Candidate + 来源水位 + Outbox]
-  C --> GQ[tea-generation Queue]
-  GQ --> GW[授权取数 + 有界模型调用]
-  GW --> D[版本化 Draft / 人工降级]
-  D --> A[审批与有效性校验]
-  A --> S[持久 Submission + Outbox]
-  S --> SQ[tea-submission Queue / Worker]
-  SQ --> ST[Stem Command / 未知结果对账]
-  ST --> OQ[tea-outcome Queue / 投影 Worker]
-```
+同一候选允许替换的计算可防抖，不合并丢弃不同客户消息。业务决定、Outbox 与阶段接手的原子性由本地事务保证，Worker/Redis 恢复不等同重新起草或发送；具体故障窗口遵守总仓异步契约。
 
-| 工作 | 使用与边界 |
-|---|---|
-| 接收候选 | Inbox Worker 只做校验、业务去重与持久接手；下一阶段 Outbox 同事务提交，不等待模型响应，慢模型不阻塞消息水位 |
-| 生成/重新评估 | I/O Worker 独立并发和供应商配额，固定 Candidate/策略/上下文版本及 deadline；可恢复错误有限退避，超时转人工。重复唤醒可用 deduplication；仅允许替换的同一候选重算可防抖，不能吞掉不同消息 |
-| 审核过期/计划唤醒 | delay 或 Job Scheduler 仅唤醒状态检查；到期重验草稿版本、源权限、审批、取消和降级策略，不能从 Job 直接跳过审批发送 |
-| 提交与结果投影 | 稳定 submission/idempotency key 由业务记录持有，Worker 调用 Stem；超时进入对账，后续 Job 先查询结果，不能生成新 key 重复提交。结果 Job 依来源版本更新投影 |
-| 样本评估/批量预览 | 大批样本拆为有界 Job，CPU 计算使用 sandboxed processor；各样本结果持久化，评估不改变自动发送权限 |
+## 4. 依赖与验证
 
-业务幂等仍使用本章 reply key，Worker 重试不会创建第二次业务回复。QueueEvents 仅推送可补查的草稿/进度通知。观测按 [统一方案](../docs/architecture/observability.md) 关联消息、Candidate、Draft、Submission 和 Stem 引用；指标区分排队、模型调用、审核等待与回执等待，不导出上下文正文。验收验证慢模型隔离、重复/晚到生成、审批后权限撤销、提交超时对账及可关联的三类观测信号。
+采用[技术栈基线](../docs/architecture/technology-stack.md)的 TS/Node.js/Fastify、TiDB/Drizzle 和原生 BullMQ；Seed 只提供真实需要的技术原语，知识/候选/审核/发送与 SQL 留在 Tea。资源与运行配置见[部署设计](../docs/DEPLOYMENT.md)。
 
-## 4. 技术边界与观测
-
-服务采用 TS/Node.js/Fastify，私有 TiDB Schema 通过 Drizzle 管理，版本继承 Maia。观测覆盖候选积压、过滤原因、生成延迟、审核等待、提交/回执失败、敏感信息拦截和重复抑制；资源、进程、伸缩与制品配置只在 [部署设计](../docs/DEPLOYMENT.md) 维护。
+按[观测规范](../docs/architecture/observability.md)关联消息、Candidate、Draft、Submission 和 Stem，区分接手积压、生成/审核/回执等待、拒绝与重复抑制，不导出上下文正文。[真实模型验收](../docs/product/constraints/acceptance.md)覆盖有/无知识、并发审核、局部撤权、知识失效、取消竞争、晚到生成、提交未知和每消息最多一次成功；受控替身仅用于离线回归与故障注入。
