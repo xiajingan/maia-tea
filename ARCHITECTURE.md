@@ -75,7 +75,7 @@ message event → candidate dedupe → policy match/conflict resolution
 
 ### 3.4 BullMQ 异步节点
 
-对应 TEA-US-004/005/014/015，按 [Maia 异步方案](../docs/architecture/async-jobs.md) 分离快速接收与耗时生成：
+按 [Maia 异步方案](../docs/architecture/async-jobs.md) 分离快速接收与耗时生成：
 
 ```mermaid
 flowchart LR
