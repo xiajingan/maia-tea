@@ -58,7 +58,9 @@ GeneratorPort 强制超时、token/cost 预算及 Provider 数据政策，失败
 
 ### 3.2 版本与失效
 
-稿有效期和业务并发额度沿原业务起点，恢复或锁释放不重置。
+草稿有效期和发送任务未开始期限分别从各自原业务起算点继续计算，恢复或锁释放不延长期限；起算规则见[审核与失效](../docs/product/constraints/session-hosting.md#4-审核与失效)及[发送、关闭与任务](../docs/product/constraints/session-hosting.md#5-发送关闭与任务)。
+
+同会话发送上限按[会话托管 §2](../docs/product/constraints/session-hosting.md#2-哪些消息会起草)的滚动窗口计算，审核发送与直接回复合计。恢复或锁释放不能清空已发送、发送中或结果未知的名额占用；只有证实未开始就取消的发送才释放相应名额，不以草稿起草时间另建固定额度窗口。
 
 知识变化、客户追加、人工回复、关闭、排除规则变更等各按[会话托管](../docs/product/constraints/session-hosting.md)的具体规则失效或取消，不用统一“策略变更”信号全部追溯。无 Task 的稿不能被强造为 Task `needs_attention`；已有发送意图/Task 的替代稿，须先核清旧操作，并确认其未开始且已取消。
 
