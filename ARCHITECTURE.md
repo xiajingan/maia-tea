@@ -2,7 +2,7 @@
 
 **当前 Profile**：`simple-layered`
 
-产品阶段和业务入口见 [Tea 概览](../docs/product/tea/overview.md)，规则见[会话托管](../docs/product/constraints/session-hosting.md)；跨工程的一次审核、可靠提交与失效见[Tea 提交契约](../docs/architecture/business-submission.md#3-tea-审核提交与失效)，消息接手及模型恢复见[异步契约](../docs/architecture/async-jobs.md#33-tea-消息接手与模型恢复)。
+产品阶段和业务入口见 [Tea 概览](../docs/product/tea/overview.md)，规则见[会话托管](../docs/product/constraints/session-hosting.md)；跨工程的消息接手、模型恢复、一次审核、可靠提交与失效见[Tea 处理与提交契约](../docs/architecture/business-submission.md#3-tea-审核提交与失效)。
 
 ## 1. 定位与边界
 
