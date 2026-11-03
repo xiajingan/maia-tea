@@ -6,9 +6,11 @@
 
 ## 1. 定位与边界
 
-Tea 负责维护账号问答及版本、托管设置、候选、草稿、审核记录、依据与只读结果关联。Mud 提供授权单聊消息，Stem/Celt 执行发送；生成器不能自行产生外部副作用。当前知识是账号手工文字问答，不复用群发 Content/素材为知识，不引入通用 KB、策略优先级或自由 Workflow。
+Tea 是消息处理业务 App，与 Mint 共用每渠道唯一的 ChannelApp 和企业安装实例；跨实例外部身份不打通。Tea 负责重点消息提醒、待办提取、账号问答及版本、托管设置、候选、草稿、审核记录、依据与只读结果关联。企业另行开通存档并配置凭据和密钥是 Tea 消息功能前置；Mud 负责存档拉取、解密与可靠同步，提供授权消息。Stem/Celt 执行发送；生成器不能自行产生外部副作用。当前知识是账号手工文字问答，不复用群发 Content/素材为知识，不引入通用 KB、策略优先级或自由 Workflow。
 
 业务切片依总仓推进：先在 Sage 提供审核后发送的完整流程，关键词/检索、精确匹配直接回复和人工接手按各自主故事引入；Iris 后续接入时操作 Tea 中的同一份草稿。质量比较继续暂缓，内部测试不扩大产品能力。
+
+提醒 US-090、待办提取 US-091 保持 draft，通知对象/渠道、提取与确认交互未定，不预建外发通知或新的任务管理产品。存档配置见 US-089；来源失效停止新处理及未开始自动发送，不默认终端读取兜底。
 
 ## 2. 模型与持久化
 
@@ -48,7 +50,7 @@ GeneratorPort 强制超时、token/cost 预算及 Provider 数据政策，失败
 
 | 模块 | 本地职责 |
 |---|---|
-| Inbox / Candidate | MessageCursor、持久接手、来源去重和处理状态 |
+| Inbox / Candidate | 按实例与消息引用保存 MessageCursor、持久接手、来源去重和处理状态；与 Mud 存档检查点分开 |
 | Knowledge / Policy | 问答版本、托管配置与当前业务排除规则 |
 | Context | ContextBundle、Citation、Redaction；授权取数、裁剪和依据 |
 | Generation | GeneratorPort、PromptVersion、DraftVersion；窄模型适配与结构化校验 |

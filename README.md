@@ -1,6 +1,6 @@
 # maia-tea
 
-会话托管服务，负责账号问答、回复草稿、一次审核与可靠发送关联。
+消息处理应用，负责重点消息、提醒、待办提取及受控托管；存档采集归 Mud。
 
 技术栈：TypeScript / Node.js / Fastify；具体版本见[技术栈基线](../docs/architecture/technology-stack.md)。
 
